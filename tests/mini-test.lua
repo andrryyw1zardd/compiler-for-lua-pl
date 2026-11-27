@@ -285,3 +285,25 @@ setmetatable(proxy, {
 })
 proxy.foo = "bar"
 print("proxy.foo =", proxy.foo)
+
+--------------------------------------------------------------------
+-- 20. Inheritance chains (multiple levels)
+--------------------------------------------------------------------
+print("\n-- Inheritance chain --")
+local Base = {}
+Base.__index = Base
+function Base.new() return setmetatable({}, Base) end
+function Base:hello() print("Hello from Base") end
+
+local Mid = setmetatable({}, {__index = Base})
+Mid.__index = Mid
+function Mid.new() return setmetatable({}, Mid) end
+function Mid:greet() print("Greet from Mid") end
+
+local Derived = setmetatable({}, {__index = Mid})
+Derived.__index = Derived
+function Derived.new() return setmetatable({}, Derived) end
+
+local d = Derived.new()
+d:hello()  -- inherited from Base
+d:greet()  -- inherited from Mid

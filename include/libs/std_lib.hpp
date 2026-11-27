@@ -10,6 +10,7 @@ namespace STANDARD {
     void initAll(SemanticAnalyzer*);
     void initGlobalFunctions(SemanticAnalyzer*);
     void initGlobalMethods(SemanticAnalyzer*);
+    void initMethodsFor(Symbol*);
 
     constexpr std::array<std::string, 13> globalFuncNames {
         "print", "type", "tostring", "tonumber",

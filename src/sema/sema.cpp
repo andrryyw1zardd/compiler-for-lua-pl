@@ -92,27 +92,12 @@ Symbol* SemanticAnalyzer::getChildSymbol(MemberAccessNode* node) {
 
     Symbol* iter_symb = base_symb;
 
-    for (int i = q_str_vec.size()-1; i >= 0; i--) {
+    for (int i = q_str_vec.size()-1; i >= 0; --i) {
         Symbol* child_symb = nullptr;
 
-        if (iter_symb->method_map_.has_value()) {
-            for (size_t j = 0; j < iter_symb->method_map_.value().size(); j++) {
-                if (q_str_vec[i] == iter_symb->method_map_.value()[j].name_) {
-                    child_symb = &iter_symb->method_map_.value()[j];
-                    break;
-                }
-            }
-        }
-
-        if (!child_symb) {
-            if (iter_symb->variable_map_.has_value()) {
-                for (size_t j = 0; j < iter_symb->variable_map_.value().size(); j++) {
-                    if (q_str_vec[i] == iter_symb->variable_map_.value()[j].name_) {
-                        child_symb = &iter_symb->variable_map_.value()[j];
-                        break;
-                    }
-                }
-            }
+        auto it = iter_symb->members_.find(q_str_vec[i]);
+        if (it != iter_symb->members_.end()) {
+            child_symb = &it->second;
         }
 
         if (child_symb) iter_symb = child_symb;
@@ -162,13 +147,9 @@ Symbol* SemanticAnalyzer::getSymbolFromNode(Node* node) {
 
 Symbol* SemanticAnalyzer::getChildSymbByName(Symbol& parent, std::string child_name) {
     if (child_name == "") return &parent;
-    if (!parent.variable_map_.has_value()) return nullptr;
 
-    for (auto& ch: parent.variable_map_.value()) {
-        if (ch.name_ == child_name) {
-            return &ch;
-        }
-    }
+    auto it = parent.members_.find(child_name);
+    if (it != parent.members_.end()) return &it->second;
 
     return nullptr;
 }
@@ -180,10 +161,10 @@ void SemanticAnalyzer::makeFuncScope(Node* node) {
 
     if (fNode) {
         std::string vName = std::get<std::string>(fNode->value.value);
+
         Symbol symb = {
-            .kind_ = (fNode->isLocal) ? Symbol::Kind::LOCAL : Symbol::Kind::GLOBAL,
             .data_type_ = Symbol::DataType::UNKNOWN,
-            .is_used_ = false, 
+            .name_ = vName,
             .node_ = fNode 
         };
 
@@ -245,17 +226,17 @@ void SemanticAnalyzer::visit(VariableNode* vNode) {
     Symbol* symb = scopes_.back()->lookup(val);
 
     if (symb) {
-        symb->is_used_ = true;
         vNode->node_data_type = symb->data_type_;
     }
     else {
+        std::string new_var_name = std::get<std::string>(vNode->value.value);
+
         Symbol new_symb = {
-            .kind_ = Symbol::Kind::GLOBAL,
             .data_type_ = Symbol::DataType::NIL,
-            .is_used_ = true, 
+            .name_ = new_var_name,
             .node_ = vNode
         };
-        std::string new_var_name = std::get<std::string>(vNode->value.value);
+
         scopes_.front()->add_into_symbols(new_var_name, new_symb);
     }
 }
@@ -280,14 +261,13 @@ void SemanticAnalyzer::visit(MultipleVariableNode* mvNode) {
         lNameVect.push_back(lName);
 
         Symbol vSymb = {
-            .kind_ = Symbol::Kind::LOCAL,
             .data_type_ = Symbol::DataType::UNKNOWN,
-            .is_used_ = false, 
-            .node_ = left 
+            .name_ = lName,
+            .node_ = mvNode 
         };
 
-        if (i < mvNode->const_vect.size() && mvNode->const_vect[i]) vSymb.have_const_attr_ = true;
-        else vSymb.have_const_attr_ = false;
+        if (i < mvNode->const_vect.size() && mvNode->const_vect[i])
+            vSymb.have_const_attr_ = true;
 
         scopes_.back()->add_into_symbols(lName, vSymb);
     }
@@ -322,7 +302,7 @@ void SemanticAnalyzer::visit(MultipleVariableNode* mvNode) {
                     return;
                 }
 
-                symb->variable_map_ = converted_arr->symbols_vector;
+                symb->members_ = *converted_arr->symbols_vector;
             }
 
             lDtVect.push_back(Symbol::DataType::TABLE);
@@ -340,7 +320,7 @@ void SemanticAnalyzer::visit(MultipleVariableNode* mvNode) {
                     return;
                 }
 
-                symb->return_types_ = converted_anon_func->return_types;
+                symb->return_types_ = *converted_anon_func->return_types;
             }
 
             lDtVect.push_back(Symbol::DataType::FUNCTION);
@@ -402,7 +382,7 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
 
             Symbol* symb = scopes_.back()->lookup(lName);
 
-            if (symb->have_const_attr_.value_or(false)) {
+            if (symb->have_const_attr_) {
                 diags_.collect_diags(
                     "variable with const attribute cant be modified. variable",
                     lName, DiagnosticEngine::DiagType::ERROR, base);
@@ -478,12 +458,12 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
                 return;
             }
 
-            if (base_symb->variable_map_.has_value() && base_symb->variable_map_->size() > 0) {
+            if (base_symb->members_.size() > 0) {
                 bool found = false;
                 std::string qs_name = std::get<std::string>(converted_member->qualifier.value);
 
-                for (auto& qs: *base_symb->variable_map_) {
-                    if (qs.name_ == qs_name) {
+                for (auto& [n, s]: base_symb->members_) {
+                    if (n == qs_name) {
                         lSymbVect.push_back(base_symb);
                         lFieldNameVect.push_back(qs_name);
                         found = true;
@@ -493,30 +473,23 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
                 if (!found) {
                     // dt will be regiven in last for loop
                     Symbol new_qs = { 
-                        .kind_ = Symbol::Kind::LOCAL,
                         .data_type_ = Symbol::DataType::NIL,
                         .name_ = qs_name,
-                        .is_used_ = true
                     };
 
-                    base_symb->variable_map_->push_back(new_qs);
+                    base_symb->members_[qs_name] = new_qs;
                     lSymbVect.push_back(base_symb);
                     lFieldNameVect.push_back(qs_name);
                 }
             }
             else {
-                base_symb->variable_map_.emplace();
-
                 std::string qs_name = std::get<std::string>(converted_member->qualifier.value);
                 Symbol new_qs = { 
-                    .kind_ = Symbol::Kind::LOCAL,
                     .data_type_ = Symbol::DataType::NIL,
                     .name_ = qs_name,
-                    .is_used_ = true
                 };
 
-                base_symb->variable_map_->push_back(new_qs);
-
+                base_symb->members_[qs_name] = new_qs;
                 lSymbVect.push_back(base_symb);
                 lFieldNameVect.push_back(qs_name);
             }
@@ -568,7 +541,7 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
                     return;
                 }
 
-                symb->variable_map_ = converted_arr->symbols_vector;
+                symb->members_ = *converted_arr->symbols_vector;
             }
 
             lDtVect.push_back(Symbol::DataType::TABLE);
@@ -586,7 +559,11 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
                     return;
                 }
 
-                symb->return_types_ = converted_anon_func->return_types;
+                if (converted_anon_func->return_types->empty()) {
+                    converted_anon_func->return_types.emplace();
+                }
+
+                symb->return_types_ = *converted_anon_func->return_types;
                 symb->data_type_ = Symbol::DataType::FUNCTION;
                 lDtVect.push_back(Symbol::DataType::FUNCTION);
                 continue;
@@ -718,29 +695,25 @@ void SemanticAnalyzer::visit(MemberAccessNode* maNode) {
 
     if (symb->data_type_ == Symbol::DataType::TABLE) {
         std::string qual_name = std::get<std::string>(maNode->qualifier.value);
-
-        if (!symb->variable_map_.has_value()) {
-            symb->variable_map_.emplace();
-        }
-
+        Symbol new_symb;
         bool contains_qual = false;
 
-        for (auto& qual: *symb->variable_map_) {
-            if (qual.name_ == qual_name) {
+        for (auto& [n, s]: symb->members_) {
+            if (n == qual_name) {
                 contains_qual = true;
-                qual_symb = &qual;
+                qual_symb = &s;
             }
         }
 
         if (!contains_qual) {
-            symb->variable_map_->push_back(
-                    Symbol{
-                        .kind_ = Symbol::Kind::LOCAL,
-                        .data_type_ = Symbol::DataType::NIL,
-                        .name_  = qual_name,
-                    });
+            new_symb = Symbol{
+                .data_type_ = Symbol::DataType::NIL,
+                .name_  = qual_name,
+            };
 
-            qual_symb = &symb->variable_map_->back();
+            symb->members_[qual_name] = new_symb;
+
+            qual_symb = &new_symb;
         }
 
         maNode->node_data_type = qual_symb->data_type_;
@@ -750,7 +723,7 @@ void SemanticAnalyzer::visit(MemberAccessNode* maNode) {
     Symbol* qual = nullptr;
     std::string qual_name = std::get<std::string>(maNode->qualifier.value);
 
-    if (!symb->variable_map_.has_value()) {
+    if (symb->members_.empty()) {
         diags_.collect_diags(
                 "use of undefined qualifier", 
                 std::get<std::string>(maNode->qualifier.value),
@@ -758,9 +731,9 @@ void SemanticAnalyzer::visit(MemberAccessNode* maNode) {
         return;
     }
 
-    for (auto& name: symb->variable_map_.value()) {
-        if (qual_name == name.name_) {
-            qual = &name;
+    for (auto& [n, s]: symb->members_) {
+        if (n == qual_name) {
+            qual = &s;
             break;
         }
     }
@@ -782,7 +755,7 @@ void SemanticAnalyzer::visit(EllipsisNode* eNode) {
 }
 
 void SemanticAnalyzer::visit(ArrayNode* aNode) {
-    std::optional<std::vector<Symbol>> nasted_symbols = std::vector<Symbol>{};
+    std::unordered_map<std::string, Symbol> nasted_symbols = std::unordered_map<std::string, Symbol>{};
     int index = 1;
 
     for (const auto& el: aNode->elements) {
@@ -803,20 +776,22 @@ void SemanticAnalyzer::visit(ArrayNode* aNode) {
                         int name = std::get<int>(index_expr_converted->value.value);
 
                         if (el_converted->value->node_data_type.has_value()) {
-                            nasted_symbols->push_back(Symbol {
-                                .kind_ = Symbol::Kind::LOCAL,
+                            std::string symb_name = std::format("{}", name);
+
+                            nasted_symbols[symb_name] = Symbol {
                                 .data_type_ = *el_converted->value->node_data_type,
-                                .name_ = std::format("{}", name),
-                                .node_ = index_expr_converted,
-                            });
+                                .name_ = symb_name,
+                                .node_ = index_expr_converted
+                            };
                         }
                         else {
-                            nasted_symbols->push_back(Symbol {
-                                .kind_ = Symbol::Kind::LOCAL,
-                                .data_type_ = Symbol::DataType::UNKNOWN, 
-                                .name_ = std::format("{}", name),
-                                .node_ = index_expr_converted,
-                            });
+                            std::string symb_name = std::format("{}", name);
+
+                            nasted_symbols[symb_name] = Symbol {
+                                .data_type_ = Symbol::DataType::UNKNOWN,
+                                .name_ = symb_name,
+                                .node_ = index_expr_converted
+                            };
                         }
                     }
 
@@ -827,20 +802,18 @@ void SemanticAnalyzer::visit(ArrayNode* aNode) {
                         std::string name = std::get<std::string>(index_expr_converted->value.value);
 
                         if (el_converted->value->node_data_type.has_value()) {
-                            nasted_symbols->push_back(Symbol {
-                                .kind_ = Symbol::Kind::LOCAL,
-                                .data_type_ = *el_converted->value->node_data_type, 
+                            nasted_symbols[name] = Symbol {
+                                .data_type_ = *el_converted->value->node_data_type,
                                 .name_ = name,
-                                .node_ = index_expr_converted,
-                            });
+                                .node_ = index_expr_converted
+                            };
                         }
                         else {
-                            nasted_symbols->push_back(Symbol {
-                                .kind_ = Symbol::Kind::LOCAL,
-                                .data_type_ = Symbol::DataType::UNKNOWN, 
+                            nasted_symbols[name] = Symbol {
+                                .data_type_ = Symbol::DataType::UNKNOWN,
                                 .name_ = name,
-                                .node_ = index_expr_converted,
-                            });
+                                .node_ = index_expr_converted
+                            };
                         }
                     }
                 }
@@ -850,24 +823,22 @@ void SemanticAnalyzer::visit(ArrayNode* aNode) {
                 std::string key_name = std::get<std::string>(el_key_converted_var->value.value);
 
                 if (el_converted->value->node_data_type.has_value()) {
-                    nasted_symbols->push_back(Symbol {
-                        .kind_ = Symbol::Kind::LOCAL,
-                        .data_type_ = *el_converted->value->node_data_type, 
+                    nasted_symbols[key_name] = Symbol {
+                        .data_type_ = *el_converted->value->node_data_type,
                         .name_ = key_name,
-                        .node_ = el_key_converted_var,
-                    });
+                        .node_ = el_key_converted_var
+                    };
                 }
                 else {
-                    nasted_symbols->push_back(Symbol {
-                        .kind_ = Symbol::Kind::LOCAL,
-                        .data_type_ = Symbol::DataType::UNKNOWN, 
+                    nasted_symbols[key_name] = Symbol {
+                        .data_type_ = Symbol::DataType::UNKNOWN,
                         .name_ = key_name,
-                        .node_ = el_key_converted_var,
-                    });
+                        .node_ = el_key_converted_var
+                    };
                 }
 
                 if (auto* nasted_arr = dynamic_cast<ArrayNode*>(el_converted->value)) {
-                    nasted_symbols->back().variable_map_ = nasted_arr->symbols_vector;
+                    nasted_symbols[key_name].members_ = *nasted_arr->symbols_vector;
                 }
             }
 
@@ -881,20 +852,22 @@ void SemanticAnalyzer::visit(ArrayNode* aNode) {
         // just an element
         else {
             if (el->node_data_type.has_value()) {
-                nasted_symbols->push_back(Symbol {
-                    .kind_ = Symbol::Kind::LOCAL,
+                std::string symb_name = std::format("{}", index++);
+
+                nasted_symbols[symb_name] = Symbol {
                     .data_type_ = *el->node_data_type, 
-                    .name_ = std::format(" ", index++),
-                    .node_ = el,
-                });
+                    .name_ = symb_name,
+                    .node_ = el
+                };
             }
             else {
-                nasted_symbols->push_back(Symbol {
-                    .kind_ = Symbol::Kind::LOCAL,
+                std::string symb_name = std::format("{}", index++);
+
+                nasted_symbols[symb_name] = Symbol {
                     .data_type_ = Symbol::DataType::UNKNOWN, 
-                    .name_ = std::format(" ", index++),
-                    .node_ = el,
-                });
+                    .name_ = symb_name,
+                    .node_ = el
+                };
             } 
         }
     }
@@ -928,14 +901,13 @@ void SemanticAnalyzer::visit(ExprWithIndexNode* eNode) {
         return;
     }
 
-    if (symb->data_type_ != Symbol::DataType::TABLE || !symb->variable_map_) {
+    if (symb->data_type_ != Symbol::DataType::TABLE) {
         diags_.collect_diags(
             "expected data type 'table' but got", name_left,
             DiagnosticEngine::DiagType::ERROR, converted_left);
         return;
     }
 
-    symb->is_used_ = true;
     eNode->index_expr->accept(*this);
 
     BasicDataNode* converted_ind_bd = dynamic_cast<BasicDataNode*>(eNode->index_expr);
@@ -967,9 +939,9 @@ void SemanticAnalyzer::visit(ExprWithIndexNode* eNode) {
             auto value = std::get<std::string>(converted_ind_var->value.value);
             Symbol::DataType* dt = nullptr;
 
-            for (auto& el_symb: *symb->variable_map_) {
-                if (el_symb.name_ == value) {
-                    dt = &el_symb.data_type_;
+            for (auto& [n, s]: symb->members_) {
+                if (n == value) {
+                    dt = &s.data_type_;
                 }
             }
 
@@ -1001,11 +973,11 @@ void SemanticAnalyzer::visit(FunctionNode* fNode) {
     std::string funcName = std::get<std::string>(fNode->value.value);
 
     Symbol symb = {
-        .kind_ = (fNode->isLocal) ? Symbol::Kind::LOCAL : Symbol::Kind::GLOBAL,
         .data_type_ = Symbol::DataType::UNKNOWN,
-        .is_used_ = false, 
+        .name_ = funcName,
         .node_ = fNode 
     };
+
     scopes_.back()->add_into_symbols(funcName, symb);
 
     makeFuncScope(fNode);
@@ -1019,10 +991,10 @@ void SemanticAnalyzer::visit(FunctionNode* fNode) {
         // here, its not allowed to pass '1+2' as func param
         if (converted_var) {
             std::string vName = std::get<std::string>(converted_var->value.value);
+
             Symbol vSymb = {
-                .kind_ = Symbol::Kind::PARAM,
                 .data_type_ = Symbol::DataType::UNKNOWN,
-                .is_used_ = false, 
+                .name_ = vName,
                 .node_ = arg 
             };
 
@@ -1058,19 +1030,14 @@ void SemanticAnalyzer::visit(MethodNode* mNode) {
     }
 
     std::string meth_name = std::get<std::string>(mNode->value.value);
+
     Symbol meth_symb = {
-        .kind_ = (mNode->isLocal) ? Symbol::Kind::LOCAL : Symbol::Kind::GLOBAL,
         .data_type_ = Symbol::DataType::UNKNOWN,
         .name_ = meth_name,
-        .is_used_ = false, 
         .node_ = mNode 
     };
 
-    if (!class_symb->method_map_) {
-        class_symb->method_map_.emplace();
-    }
-
-    class_symb->method_map_->push_back(meth_symb);
+    class_symb->members_[meth_name] = meth_symb;
 
     makeFuncScope(mNode);
     makeScope();
@@ -1088,9 +1055,8 @@ void SemanticAnalyzer::visit(MethodNode* mNode) {
 
         std::string vName = std::get<std::string>(converted->value.value);
         Symbol vSymb = {
-            .kind_ = Symbol::Kind::PARAM,
             .data_type_ = Symbol::DataType::UNKNOWN,
-            .is_used_ = false, 
+            .name_ = vName,
             .node_ = arg 
         };
 
@@ -1123,9 +1089,8 @@ void SemanticAnalyzer::visit(AnonFunctionNode* afNode) {
 
             std::string vName = std::get<std::string>(converted->value.value);
             Symbol vSymb = {
-                .kind_ = Symbol::Kind::PARAM,
                 .data_type_ = Symbol::DataType::UNKNOWN,
-                .is_used_ = false, 
+                .name_ = vName,
                 .node_ = arg 
             };
 
@@ -1149,12 +1114,12 @@ void SemanticAnalyzer::visit(FunctionCallNode* fcNode) {
     Symbol* callee_symb = getSymbolFromNode(fcNode->callee);
     if (!callee_symb) { return; }
 
-    if (!callee_symb->return_types_.has_value() || callee_symb->return_types_->size() == 0) {
-        fcNode->node_data_type = Symbol::DataType::NIL;
+    if (callee_symb->return_types_.empty()) {
+        fcNode->node_data_type = Symbol::DataType::UNKNOWN;
         fcNode->ret_data_types = std::vector<Symbol::DataType>{};
     } else {
-        fcNode->node_data_type = callee_symb->return_types_.value()[0];
-        fcNode->ret_data_types = callee_symb->return_types_.value();
+        fcNode->node_data_type = callee_symb->return_types_[0];
+        fcNode->ret_data_types = callee_symb->return_types_;
     }
 }
 
@@ -1166,7 +1131,11 @@ void SemanticAnalyzer::visit(MethodCallNode* mcNode) {
     Symbol* symb = getSymbolFromNode(mcNode->object_name);
     if (!symb) { return; }
 
-    if (!symb->method_map_.has_value()) {
+    if (symb->data_type_ == Symbol::DataType::STRING) {
+        STANDARD::initMethodsFor(symb);
+    }
+
+    if (symb->members_.empty()) {
         diags_.collect_diags(
                 "use of undefined method", 
                 std::get<std::string>(mcNode->method_name.value),
@@ -1177,9 +1146,9 @@ void SemanticAnalyzer::visit(MethodCallNode* mcNode) {
     Symbol* method = nullptr;
     std::string methNameStr = std::get<std::string>(mcNode->method_name.value);
 
-    for (auto& name: symb->method_map_.value()) {
-        if (methNameStr == name.name_) {
-            method = &name;
+    for (auto& [n, s]: symb->members_) {
+        if (n == methNameStr) {
+            method = &s;
             break;
         }
     }
@@ -1195,12 +1164,12 @@ void SemanticAnalyzer::visit(MethodCallNode* mcNode) {
         return;
     }
 
-    if (!method->return_types_.has_value() || method->return_types_->size() == 0) {
+    if (method->return_types_.empty()) {
         mcNode->node_data_type = Symbol::DataType::NIL;
         mcNode->return_types = std::vector<Symbol::DataType>{};
     } else {
-        mcNode->node_data_type = method->return_types_.value()[0];
-        mcNode->return_types = method->return_types_.value();
+        mcNode->node_data_type = method->return_types_[0];
+        mcNode->return_types = method->return_types_;
     }
 }
 
@@ -1229,19 +1198,19 @@ void SemanticAnalyzer::visit(ReturnNode* rNode) {
             return;
         }
 
-        if (!symb->return_types_) {
+        if (symb->return_types_.empty()) {
             symb->return_types_ = temp_vect;
         }
         else {
             for (size_t i = 0; i < temp_vect.size(); ++i) {
-                if (i >= symb->return_types_->size()) {
+                if (i >= symb->return_types_.size()) {
                     diags_.collect_diags(
                         "inconsistent/invalid return types in function", 
                         fName, DiagnosticEngine::DiagType::ERROR, rNode);
                     break;
                 }
 
-                if ((*symb->return_types_)[i] != temp_vect[i] && temp_vect[i] != Symbol::DataType::UNKNOWN) {
+                if (symb->return_types_[i] != temp_vect[i] && temp_vect[i] != Symbol::DataType::UNKNOWN) {
                     diags_.collect_diags(
                         "inconsistent/invalid return types in function", 
                         fName, DiagnosticEngine::DiagType::ERROR, rNode);
@@ -1263,10 +1232,10 @@ void SemanticAnalyzer::visit(ReturnNode* rNode) {
         Symbol* class_symb = scopes_.back()->lookup(std::get<std::string>(curr_func->className.value));
         Symbol* symb = nullptr;
 
-        if (class_symb && class_symb->method_map_.has_value()) {
-            for (auto& it: class_symb->method_map_.value()) {
-                if (it.name_ == fName) {
-                    symb = &it;
+        if (class_symb && !class_symb->members_.empty()) {
+            for (auto& [n, s]: class_symb->members_) {
+                if (n == fName) {
+                    symb = &s;
                     break;
                 }
             }
@@ -1279,19 +1248,19 @@ void SemanticAnalyzer::visit(ReturnNode* rNode) {
             return;
         }
 
-        if (!symb->return_types_) {
+        if (symb->return_types_.empty()) {
             symb->return_types_ = temp_vect;
         }
         else {
             for (size_t i = 0; i < temp_vect.size(); ++i) {
-                if (i >= symb->return_types_->size()) {
+                if (i >= symb->return_types_.size()) {
                     diags_.collect_diags(
                         "inconsistent/invalid return types in function", 
                         fName, DiagnosticEngine::DiagType::ERROR, rNode);
                     break;
                 }
 
-                if ((*symb->return_types_)[i] != temp_vect[i] && temp_vect[i] != Symbol::DataType::UNKNOWN) {
+                if (symb->return_types_[i] != temp_vect[i] && temp_vect[i] != Symbol::DataType::UNKNOWN) {
                     diags_.collect_diags(
                         "inconsistent/invalid return types in function", 
                         fName, DiagnosticEngine::DiagType::ERROR, rNode);
@@ -1542,16 +1511,18 @@ void SemanticAnalyzer::visit(WhileNode* wNode) {
 
 void SemanticAnalyzer::visit(RepeatUntilNode* ruNode) {
     ruNode->condition->accept(*this);
+
     for (const auto& iter: ruNode->body) { iter->accept(*this); }
 }
 
 void SemanticAnalyzer::visit(NumericForNode* nfNode) { 
     makeScope();
+
     std::string iter_variable_name = std::get<std::string>(nfNode->var.value);
+
     Symbol iter_variable_symb = {
-        .kind_ = Symbol::Kind::GLOBAL,
         .data_type_ = Symbol::DataType::UNKNOWN,
-        .is_used_ = true, 
+        .name_ = iter_variable_name,
         .node_ = nfNode->start
     };
 
@@ -1603,6 +1574,7 @@ void SemanticAnalyzer::visit(GenericForNode* gfNode) {
 
         for (size_t i = 0; i < gfNode->keyArgs.size(); ++i) {
             VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
+
             if (!converted_key) {
                 diags_.collect_diags(
                         "unexpected identificator with data type of", 
@@ -1614,9 +1586,8 @@ void SemanticAnalyzer::visit(GenericForNode* gfNode) {
             std::string name_key = std::get<std::string>(converted_key->value.value);
 
             Symbol symb = Symbol {
-                .kind_ = Symbol::Kind::LOCAL,
                 .data_type_ = Symbol::DataType::UNKNOWN,
-                .is_used_ = false,
+                .name_ = name_key,
                 .node_ = converted_key
             };
 
@@ -1636,6 +1607,7 @@ void SemanticAnalyzer::visit(GenericForNode* gfNode) {
 
         for (size_t i = 0; i < gfNode->keyArgs.size(); ++i) {
             VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
+
             if (!converted_key) {
                 diags_.collect_diags(
                         "unexpected identificator with data type of", 
@@ -1645,10 +1617,10 @@ void SemanticAnalyzer::visit(GenericForNode* gfNode) {
             }
 
             std::string name_key = std::get<std::string>(converted_key->value.value);
+
             Symbol symb = Symbol {
-                .kind_ = Symbol::Kind::LOCAL,
                 .data_type_ = Symbol::DataType::UNKNOWN,
-                .is_used_ = false,
+                .name_ = name_key,
                 .node_ = converted_key
             };
 

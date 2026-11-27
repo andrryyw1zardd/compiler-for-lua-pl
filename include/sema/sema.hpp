@@ -4,14 +4,13 @@
 #include <vector>
 #include <memory>
 #include <unordered_map>
-#include <optional>
 #include <variant>
 
 struct Node; struct UnaryOpNode; struct BinaryOpNode; struct BitwiseNode;
 struct MemberAccessNode; struct BasicDataNode; struct VariableNode;
 struct MultipleVariableNode; struct AndTernaryNode; struct IdentNode; struct EllipsisNode;
 struct OrTernaryNode; struct ArrayNode; struct ExprWithIndexNode; struct ReturnNode;
-struct TableFieldNode; struct IfNode; struct ElseIfNode;
+struct TableFieldNode; struct IfNode; struct ElseIfNode; struct BreakNode;
 struct DoNode; struct WhileNode; struct NumericForNode; struct MethodCallNode;
 struct GenericForNode; struct RepeatUntilNode; struct FunctionNode;
 struct AnonFunctionNode; struct MethodNode; struct FunctionCallNode; 
@@ -30,22 +29,16 @@ public:
 };
 
 struct Symbol {
-    enum class Kind { GLOBAL, PARAM, LOCAL, UPVALUE };
-    Kind kind_;
-
     enum class DataType { INT, FLOAT, TABLE, STRING, BOOL, NIL, UNKNOWN, ELLIPSIS, FUNCTION };
-    DataType data_type_;
-    // too much optional shit here, must do something about it 
-    std::optional<std::vector<DataType>> return_types_ = std::nullopt;
 
-    std::optional<bool> have_const_attr_ = false;
+    DataType data_type_ = DataType::UNKNOWN;
+    std::string name_ = "";
 
-    // for objects with variables or/and with methods
-    std::optional<std::string> name_ = std::nullopt;
-    std::optional<std::vector<Symbol>> variable_map_ = std::nullopt;
-    std::optional<std::vector<Symbol>> method_map_ = std::nullopt;
+    bool have_const_attr_ = false;
 
-    bool is_used_ = false;
+    std::unordered_map<std::string, Symbol> members_ = std::unordered_map<std::string, Symbol>{};
+    std::vector<DataType> return_types_ = std::vector<DataType>{};
+
     Node* node_ = nullptr;
 };
 
@@ -124,7 +117,6 @@ public:
 
     // variable things 
     void visit(VariableNode*) override final;
-    // MultipleVariableNode and IdentNode need to be fixed
     void visit(MultipleVariableNode*) override final;
     void visit(IdentNode*) override final;
     void visit(BasicDataNode*) override final;

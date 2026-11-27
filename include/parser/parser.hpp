@@ -199,7 +199,7 @@ struct OrTernaryNode : Node {
 
 struct ArrayNode : Node {
     std::vector<Node*, ArenaAllocator<Node*>> elements;
-    std::optional<std::vector<Symbol>> symbols_vector = std::nullopt;
+    std::optional<std::unordered_map<std::string, Symbol>> symbols_vector = std::nullopt;
 
     ArrayNode(std::vector<Node*, ArenaAllocator<Node*>> e) : elements(std::move(e)) { }
 
@@ -483,6 +483,14 @@ struct ReturnNode : Node {
     }
 };
 
+struct BreakNode : Node {
+    std::string_view getName() const override {
+        return "BreakNode";
+    }
+
+    void accept(Visitor&) override { }
+};
+
 class Parser {
 private:
     std::vector<Token> listOfTokens;
@@ -548,6 +556,7 @@ private:
     Node* parse_local();
     Node* parse_function(bool isLocal);
     Node* parse_ident();
+    Node* parse_break();
     Node* parse_method(Token className, bool isLocal); 
 
 public:

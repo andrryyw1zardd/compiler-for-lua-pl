@@ -12,7 +12,7 @@ const Token& Parser::peek() {
 }
 
 const Token& Parser::peekNext() {
-    if (index >= listOfTokens.size()) return eof;
+    if (index + 1 >= listOfTokens.size()) return eof;
     return listOfTokens[index + 1];
 }
 
@@ -127,6 +127,10 @@ Node* Parser::parse_ident() {
 
     throwError(Type::IDENT);
     return nullptr;
+}
+
+Node* Parser::parse_break() {
+    return make<BreakNode>(alloc, 1, advance().position); 
 }
 
 Node* Parser::parse_local() {
@@ -288,11 +292,12 @@ Node* Parser::parse_for() {
     expect(Type::KW_DO);
 
     std::vector<Node*, ArenaAllocator<Node*>> body = parse_block();
+
     expect(Type::KW_END);
 
     return make<NumericForNode>(alloc, 1, position,
-        std::move(var), start,
-        finish, step, std::move(body) 
+        std::move(var), start, finish, step,
+        std::move(body) 
     );
 }
 
@@ -495,6 +500,9 @@ Node* Parser::parse_stat() {
             break;
         case Type::KW_DO:
             return parse_do();
+            break;
+        case Type::KW_BREAK:
+            return parse_break();
             break;
         default:
             return parse_expr(0); 
