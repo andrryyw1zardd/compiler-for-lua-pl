@@ -117,13 +117,15 @@ struct VariableNode : Node {
 
 struct MultipleVariableNode : Node {
     std::vector<bool> const_vect;
+    std::vector<bool> close_vect;
     std::vector<Node*, ArenaAllocator<Node*>> left_side;
     std::vector<Node*, ArenaAllocator<Node*>> right_side;
 
-    MultipleVariableNode(std::vector<bool> cv,
+    MultipleVariableNode(std::vector<bool> cnv, std::vector<bool> clv,
                          std::vector<Node*, ArenaAllocator<Node*>> ls,
-                         std::vector<Node*, ArenaAllocator<Node*>> rs) 
-    : const_vect(std::move(cv)), left_side(std::move(ls)), right_side(std::move(rs)) { }
+                         std::vector<Node*, ArenaAllocator<Node*>> rs)
+    : const_vect(std::move(cnv)), close_vect(clv),
+    left_side(std::move(ls)), right_side(std::move(rs)) { }
 
     std::string_view getName() const override {
         return "MultipleVariableNode";
@@ -344,11 +346,13 @@ struct NumericForNode : Node {
 
 struct GenericForNode : Node {
     std::vector<Node*, ArenaAllocator<Node*>> keyArgs;
-    Node* fn;
+    std::vector<Node*, ArenaAllocator<Node*>> rightArgs;
     std::vector<Node*, ArenaAllocator<Node*>> body;
 
-    GenericForNode(std::vector<Node*, ArenaAllocator<Node*>> ka, Node* f, std::vector<Node*, ArenaAllocator<Node*>> b) 
-    : keyArgs(std::move(ka)), fn(f), body(std::move(b)) {}
+    GenericForNode(std::vector<Node*, ArenaAllocator<Node*>> ka,
+                   std::vector<Node*, ArenaAllocator<Node*>> ra,
+                   std::vector<Node*, ArenaAllocator<Node*>> b) 
+    : keyArgs(std::move(ka)), rightArgs(std::move(ra)), body(std::move(b)) { }
 
     std::string_view getName() const override {
         return "GenericForNode";
@@ -378,8 +382,6 @@ struct RepeatUntilNode : Node {
 struct FunctionNode : Node {
     Token value;
     bool isLocal = false;
-    std::optional<bool> have_ellipsis = false;
-
 
     std::vector<Node*, ArenaAllocator<Node*>> args;
     std::vector<Node*, ArenaAllocator<Node*>> body;

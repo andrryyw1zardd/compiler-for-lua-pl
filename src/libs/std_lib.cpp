@@ -43,17 +43,17 @@ void STANDARD::initMethodsFor(Symbol* s) {
     if (!s) { return; }
 
     if (s->data_type_ == Symbol::DataType::STRING) {
-        s->members_.reserve(STANDARD::globalMethodRetTypes[0].size());
+        for (size_t i = 0; i < STANDARD::globalIdentNames.size(); ++i) {
+            if (STANDARD::globalIdentNames[i] == "string") {
+                for (size_t j = 0; j < STANDARD::globalMethodNames[i].size(); ++j) {
+                    Symbol it_symb = {
+                        .data_type_ = STANDARD::globalMethodRetTypes[i][j],
+                        .name_ = STANDARD::globalMethodNames[i][j],
+                    };
 
-        for (size_t i = 0; i < STANDARD::globalMethodRetTypes.size(); ++i) {
-            for (size_t j = 0; j < STANDARD::globalMethodNames[i].size(); ++j) {
-                Symbol it_symb = {
-                    .data_type_ = STANDARD::globalMethodRetTypes[i][j],
-                    .name_ = STANDARD::globalMethodNames[i][j],
-                };
-
-                it_symb.return_types_.push_back(STANDARD::globalMethodRetTypes[i][j]);
-                s->members_[STANDARD::globalMethodNames[i][j]] = it_symb;
+                    it_symb.return_types_.push_back(STANDARD::globalMethodRetTypes[i][j]);
+                    s->members_[STANDARD::globalMethodNames[i][j]] = it_symb;
+                }
             }
         }
     }

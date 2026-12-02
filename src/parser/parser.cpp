@@ -137,10 +137,8 @@ Node* Parser::parse_local() {
     Vect2 position = peek().position;
     advance();
 
-    [[maybe_unused]] 
-    bool isClose = false;
-
     std::vector<bool> const_vect;
+    std::vector<bool> close_vect;
     std::vector<Node*, ArenaAllocator<Node*>> left_side(alloc);
     std::vector<Node*, ArenaAllocator<Node*>> right_side(alloc);
 
@@ -159,16 +157,22 @@ Node* Parser::parse_local() {
         advance();
         Type attr = peek().type;
 
+        if (attr != Type::ATTR_CONST && attr != Type::ATTR_CLOSE) {
+            throwError(Type::ATTR_CONST);
+        }
+
         if (attr == Type::ATTR_CONST) { 
             advance();
             const_vect.push_back(true);
-        }
-        else if (attr == Type::ATTR_CLOSE) { isClose = true; advance(); }
-        else throwError(Type::ATTR_CONST);
+        } else const_vect.push_back(false); 
+
+        if (attr == Type::ATTR_CLOSE) {
+            advance();
+            close_vect.push_back(true);
+        } else close_vect.push_back(false); 
 
         expect(Type::GREATER);
     }
-    else const_vect.push_back(false); 
 
     while (check(Type::COMMA)) {
         if (check(Type::COMMA)) advance();
@@ -177,16 +181,23 @@ Node* Parser::parse_local() {
             advance();
             Type attr = peek().type;
 
-            if (attr == Type::ATTR_CONST) {
+            if (attr != Type::ATTR_CONST && attr != Type::ATTR_CLOSE) {
+                throwError(Type::ATTR_CONST);
+            }
+
+            if (attr == Type::ATTR_CONST) { 
                 advance();
                 const_vect.push_back(true);
-            }
-            else if (attr == Type::ATTR_CLOSE) { isClose = true; advance(); }
-            else throwError(Type::ATTR_CONST);
+            } else const_vect.push_back(false); 
+
+            if (attr == Type::ATTR_CLOSE) {
+                advance();
+                close_vect.push_back(true);
+            } else close_vect.push_back(false); 
+
 
             expect(Type::GREATER);
         }
-        else const_vect.push_back(false);
 
         left_side.push_back(nud());
     }
@@ -207,6 +218,7 @@ Node* Parser::parse_local() {
     return make<MultipleVariableNode>(
         alloc, 1, position,
         std::move(const_vect),
+        std::move(close_vect),
         std::move(left_side),
         std::move(right_side)
     );
@@ -264,8 +276,13 @@ Node* Parser::parse_for() {
 
         expect(Type::KW_IN);
 
-        Node* iter_fn = parse_ident();
-        if (!(iter_fn->getName() == "FunctionCallNode")) throwError(Type::CALLEDFUNCTION);
+        std::vector<Node*, ArenaAllocator<Node*>> iter_v(alloc);
+        iter_v.push_back(parse_expr(0));
+
+        while (check(Type::COMMA)) {
+            advance();
+            iter_v.push_back(parse_expr(0));
+        }
 
         expect(Type::KW_DO);
 
@@ -273,8 +290,7 @@ Node* Parser::parse_for() {
         expect(Type::KW_END);
 
         return make<GenericForNode>(alloc, 1, position,
-            std::move(keyArgs), iter_fn, std::move(body)
-        );
+            std::move(keyArgs), std::move(iter_v), std::move(body));
     }
 
     expect(Type::EQUAL);

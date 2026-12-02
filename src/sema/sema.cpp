@@ -114,6 +114,7 @@ Symbol* SemanticAnalyzer::getChildSymbol(MemberAccessNode* node) {
 
 Symbol* SemanticAnalyzer::getSymbolFromNode(Node* node) {
     VariableNode* node_variable = dynamic_cast<VariableNode*>(node);
+    // need to add node_method, so 's:lower():upper()' could work
 
     if (node_variable) {
         Symbol* symb = scopes_.back()->lookup(std::get<std::string>(node_variable->value.value));
@@ -267,7 +268,10 @@ void SemanticAnalyzer::visit(MultipleVariableNode* mvNode) {
         };
 
         if (i < mvNode->const_vect.size() && mvNode->const_vect[i])
-            vSymb.have_const_attr_ = true;
+            vSymb.has_const_attr_ = true;
+
+        if (i < mvNode->close_vect.size() && mvNode->close_vect[i])
+            vSymb.has_close_attr_ = true;
 
         scopes_.back()->add_into_symbols(lName, vSymb);
     }
@@ -340,7 +344,7 @@ void SemanticAnalyzer::visit(MultipleVariableNode* mvNode) {
         }
 
         if (lDtVect.size() > i) { lSymb->data_type_ = lDtVect[i]; }
-        else lSymb->data_type_ = Symbol::DataType::NIL;
+        else lSymb->data_type_ = Symbol::DataType::UNKNOWN;
     }
 }
 
@@ -382,7 +386,7 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
 
             Symbol* symb = scopes_.back()->lookup(lName);
 
-            if (symb->have_const_attr_) {
+            if (symb->has_const_attr_) {
                 diags_.collect_diags(
                     "variable with const attribute cant be modified. variable",
                     lName, DiagnosticEngine::DiagType::ERROR, base);
@@ -587,7 +591,7 @@ void SemanticAnalyzer::visit(IdentNode* iNode) {
                  lSymb->data_type_ == Symbol::DataType::UNKNOWN) { continue; }
 
         if (lDtVect.size() > i) { lSymb->data_type_ = lDtVect[i]; }
-        else lSymb->data_type_ = Symbol::DataType::NIL;
+        else lSymb->data_type_ = Symbol::DataType::UNKNOWN;
     }
 }
 
@@ -901,7 +905,8 @@ void SemanticAnalyzer::visit(ExprWithIndexNode* eNode) {
         return;
     }
 
-    if (symb->data_type_ != Symbol::DataType::TABLE) {
+    if (symb->data_type_ != Symbol::DataType::TABLE
+        && symb->data_type_ != Symbol::DataType::UNKNOWN) {
         diags_.collect_diags(
             "expected data type 'table' but got", name_left,
             DiagnosticEngine::DiagType::ERROR, converted_left);
@@ -917,19 +922,12 @@ void SemanticAnalyzer::visit(ExprWithIndexNode* eNode) {
     if (converted_ind_bd) {
         converted_ind_bd->accept(*this);
         eNode->node_data_type = Symbol::DataType::UNKNOWN;
-        return;
     }
     else if (converted_ind_bo) {
         converted_ind_bo->accept(*this);
         eNode->node_data_type = Symbol::DataType::UNKNOWN;
-        return;
     }
-    else {
-        eNode->node_data_type = Symbol::DataType::UNKNOWN;
-        return;
-    }
-
-    if (converted_ind_var) {
+    else if (converted_ind_var) {
         if (converted_ind_var->value.type == Type::LIT_INT 
             || converted_ind_var->value.type == Type::LIT_HEX 
             || converted_ind_var->value.type == Type::LIT_STRING 
@@ -967,6 +965,9 @@ void SemanticAnalyzer::visit(ExprWithIndexNode* eNode) {
             );
         }
     }
+    else {
+        eNode->node_data_type = Symbol::DataType::UNKNOWN;
+    }
 }
 
 void SemanticAnalyzer::visit(FunctionNode* fNode) {
@@ -1000,9 +1001,8 @@ void SemanticAnalyzer::visit(FunctionNode* fNode) {
 
             scopes_.back()->add_into_symbols(vName, vSymb);
         }
-        // should change FunctionCallNode, MethodNode, MethodCallNode to support ellipsis
         else if (converted_ell) {
-            fNode->have_ellipsis = true;
+            symb.has_ellipsis_ = true;
         }
         else {
             diags_.collect_diags(
@@ -1044,8 +1044,9 @@ void SemanticAnalyzer::visit(MethodNode* mNode) {
 
     for (auto& arg : mNode->args) {
         VariableNode* converted = dynamic_cast<VariableNode*>(arg);
+        EllipsisNode* converted_el = dynamic_cast<EllipsisNode*>(arg);
 
-        if (!converted) {
+        if (!converted && !converted_el) {
             diags_.collect_diags(
                 "invalid function param in function", meth_name,
                 DiagnosticEngine::DiagType::ERROR, mNode);
@@ -1053,14 +1054,20 @@ void SemanticAnalyzer::visit(MethodNode* mNode) {
             continue;
         }
 
-        std::string vName = std::get<std::string>(converted->value.value);
-        Symbol vSymb = {
-            .data_type_ = Symbol::DataType::UNKNOWN,
-            .name_ = vName,
-            .node_ = arg 
-        };
+        if (converted) {
+            std::string vName = std::get<std::string>(converted->value.value);
+            Symbol vSymb = {
+                .data_type_ = Symbol::DataType::UNKNOWN,
+                .name_ = vName,
+                .node_ = arg 
+            };
 
-        scopes_.back()->add_into_symbols(vName, vSymb);
+            scopes_.back()->add_into_symbols(vName, vSymb);
+        }
+
+        if (converted_el) {
+            meth_symb.has_ellipsis_ = true;
+        }
     }
 
     for (const auto& var : mNode->body) {
@@ -1078,8 +1085,9 @@ void SemanticAnalyzer::visit(AnonFunctionNode* afNode) {
     if (!afNode->args.empty()) {
         for (auto& arg : afNode->args) {
             VariableNode* converted = dynamic_cast<VariableNode*>(arg);
+            EllipsisNode* converted_el = dynamic_cast<EllipsisNode*>(arg);
 
-            if (!converted) {
+            if (!converted && !converted_el) {
                 diags_.collect_diags(
                     "invalid function param in", "anonymous function",
                     DiagnosticEngine::DiagType::ERROR, afNode);
@@ -1087,14 +1095,16 @@ void SemanticAnalyzer::visit(AnonFunctionNode* afNode) {
                 return;
             }
 
-            std::string vName = std::get<std::string>(converted->value.value);
-            Symbol vSymb = {
-                .data_type_ = Symbol::DataType::UNKNOWN,
-                .name_ = vName,
-                .node_ = arg 
-            };
+            if (converted) {
+                std::string vName = std::get<std::string>(converted->value.value);
+                Symbol vSymb = {
+                    .data_type_ = Symbol::DataType::UNKNOWN,
+                    .name_ = vName,
+                    .node_ = arg 
+                };
 
-            scopes_.back()->add_into_symbols(vName, vSymb);
+                scopes_.back()->add_into_symbols(vName, vSymb);
+            }
         }
     }
 
@@ -1131,7 +1141,8 @@ void SemanticAnalyzer::visit(MethodCallNode* mcNode) {
     Symbol* symb = getSymbolFromNode(mcNode->object_name);
     if (!symb) { return; }
 
-    if (symb->data_type_ == Symbol::DataType::STRING) {
+    if (symb->data_type_ == Symbol::DataType::STRING
+    || symb->data_type_ == Symbol::DataType::UNKNOWN) {
         STANDARD::initMethodsFor(symb);
     }
 
@@ -1153,7 +1164,7 @@ void SemanticAnalyzer::visit(MethodCallNode* mcNode) {
         }
     }
 
-    if (!method) {
+    if (!method && symb->data_type_ != Symbol::DataType::UNKNOWN) {
         diags_.collect_diags(
                 "use of undefined method", 
                 std::get<std::string>(mcNode->method_name.value),
@@ -1373,6 +1384,7 @@ void SemanticAnalyzer::visit(BinaryOpNode* boNode) {
         case Type::SLASH:
             if (boNode->left->node_data_type != Symbol::DataType::INT 
                 && boNode->left->node_data_type != Symbol::DataType::FLOAT
+                && boNode->left->node_data_type != Symbol::DataType::STRING
                 && boNode->left->node_data_type != Symbol::DataType::UNKNOWN) {
                 diags_.collect_diags(
                     "invalid data type of", 
@@ -1380,6 +1392,7 @@ void SemanticAnalyzer::visit(BinaryOpNode* boNode) {
                     DiagnosticEngine::DiagType::ERROR, boNode);
             }
             else if (boNode->right->node_data_type != Symbol::DataType::INT 
+                && boNode->right->node_data_type != Symbol::DataType::FLOAT
                 && boNode->right->node_data_type != Symbol::DataType::STRING
                 && boNode->right->node_data_type != Symbol::DataType::UNKNOWN) {
                 diags_.collect_diags(
@@ -1557,21 +1570,7 @@ void SemanticAnalyzer::visit(NumericForNode* nfNode) {
 }
 
 void SemanticAnalyzer::visit(GenericForNode* gfNode) { 
-    FunctionCallNode* converted_fn = dynamic_cast<FunctionCallNode*>(gfNode->fn);
-    MethodCallNode* converted_mh = dynamic_cast<MethodCallNode*>(gfNode->fn);
-
-    makeScope();
-    if (converted_fn) {
-        converted_fn->accept(*this);
-
-        // too much variables
-        if (converted_fn->ret_data_types->size() < gfNode->keyArgs.size()) {
-            diags_.collect_diags(
-                    "in 'generic for': wrong count of the varables or functions return value(s) statement with data type of", 
-                    std::string(converted_fn->getName()), DiagnosticEngine::DiagType::ERROR, converted_fn);
-            return;
-        }
-
+    auto labda = [this, gfNode]() {
         for (size_t i = 0; i < gfNode->keyArgs.size(); ++i) {
             VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
 
@@ -1593,46 +1592,86 @@ void SemanticAnalyzer::visit(GenericForNode* gfNode) {
 
             scopes_.back()->add_into_symbols(name_key, symb);
         }
-    }
-    else if (converted_mh) {
-        converted_mh->accept(*this);
+    };
 
-        // too much variables
-        if (converted_mh->return_types->size() < gfNode->keyArgs.size()) {
+    for (const auto& right: gfNode->rightArgs) {
+        FunctionCallNode* converted_fn = dynamic_cast<FunctionCallNode*>(right);
+        MethodCallNode* converted_mh = dynamic_cast<MethodCallNode*>(right);
+        
+        makeScope();
+        if (converted_fn) {
+            converted_fn->accept(*this);
+
+            if (converted_fn->ret_data_types->size() >= gfNode->keyArgs.size()) {
+                labda();
+            }
+            else if (converted_fn->ret_data_types->size() < gfNode->keyArgs.size()) {
+                labda();
+
+                size_t i = converted_fn->ret_data_types->size() - 1;
+                for (; i < gfNode->keyArgs.size(); ++i) {
+                    VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
+
+                    if (!converted_key) {
+                        diags_.collect_diags(
+                                "unexpected identificator with data type of", 
+                                std::string(gfNode->keyArgs[i]->getName()),
+                                DiagnosticEngine::DiagType::ERROR, gfNode->keyArgs[i]);
+                        return;
+                    }
+
+                    std::string name_key = std::get<std::string>(converted_key->value.value);
+
+                    Symbol symb = Symbol {
+                        .data_type_ = Symbol::DataType::NIL,
+                        .name_ = name_key,
+                        .node_ = converted_key
+                    };
+
+                    scopes_.back()->add_into_symbols(name_key, symb);
+                }
+            }
+        }
+        else if (converted_mh) {
+            converted_mh->accept(*this);
+
+            if (converted_mh->return_types->size() >= gfNode->keyArgs.size()) {
+                labda();
+            }
+            else if (converted_mh->return_types->size() < gfNode->keyArgs.size()) {
+                labda();
+
+                size_t i = converted_mh->return_types->size() - 1;
+                for (; i < gfNode->keyArgs.size(); ++i) {
+                    VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
+
+                    if (!converted_key) {
+                        diags_.collect_diags(
+                                "unexpected identificator with data type of", 
+                                std::string(gfNode->keyArgs[i]->getName()),
+                                DiagnosticEngine::DiagType::ERROR, gfNode->keyArgs[i]);
+                        return;
+                    }
+
+                    std::string name_key = std::get<std::string>(converted_key->value.value);
+
+                    Symbol symb = Symbol {
+                        .data_type_ = Symbol::DataType::NIL,
+                        .name_ = name_key,
+                        .node_ = converted_key
+                    };
+
+                    scopes_.back()->add_into_symbols(name_key, symb);
+                }
+            }
+        }
+        else {
             diags_.collect_diags(
-                    "in 'generic for': wrong count of the varables or methods return value(s) statement with data type of", 
-                    std::string(converted_mh->getName()), DiagnosticEngine::DiagType::ERROR, converted_mh);
+                    "unexpected identificator with data type of",
+                    std::string(right->getName()),
+                    DiagnosticEngine::DiagType::ERROR, right);
             return;
         }
-
-        for (size_t i = 0; i < gfNode->keyArgs.size(); ++i) {
-            VariableNode* converted_key = dynamic_cast<VariableNode*>(gfNode->keyArgs[i]);
-
-            if (!converted_key) {
-                diags_.collect_diags(
-                        "unexpected identificator with data type of", 
-                        std::string(gfNode->keyArgs[i]->getName()),
-                        DiagnosticEngine::DiagType::ERROR, gfNode->keyArgs[i]);
-                return;
-            }
-
-            std::string name_key = std::get<std::string>(converted_key->value.value);
-
-            Symbol symb = Symbol {
-                .data_type_ = Symbol::DataType::UNKNOWN,
-                .name_ = name_key,
-                .node_ = converted_key
-            };
-
-            scopes_.back()->add_into_symbols(name_key, symb);
-        }
-    }
-    else {
-        diags_.collect_diags(
-                "unexpected identificator with data type of",
-                std::string(gfNode->fn->getName()),
-                DiagnosticEngine::DiagType::ERROR, gfNode->fn);
-        return;
     }
 
     for (const auto& iter: gfNode->body) { iter->accept(*this); }

@@ -34,7 +34,10 @@ struct Symbol {
     DataType data_type_ = DataType::UNKNOWN;
     std::string name_ = "";
 
-    bool have_const_attr_ = false;
+    bool has_const_attr_ = false;
+    bool has_close_attr_ = false;
+
+    bool has_ellipsis_ = false;
 
     std::unordered_map<std::string, Symbol> members_ = std::unordered_map<std::string, Symbol>{};
     std::vector<DataType> return_types_ = std::vector<DataType>{};

@@ -133,7 +133,6 @@ Token Lexer::nextToken() {
 
    // this statment is just for ident to not begin from number (123var)
    if (std::isalpha(peek()) || peek() == '_') { 
-
         size_t start = index;
         while (std::isalnum(peek()) || peek() == '_') { advance(); }
         value = sourceCode.substr(start, index - start);

@@ -307,3 +307,51 @@ function Derived.new() return setmetatable({}, Derived) end
 local d = Derived.new()
 d:hello()  -- inherited from Base
 d:greet()  -- inherited from Mid
+
+--------------------------------------------------------------------
+-- 21. Coroutines
+--------------------------------------------------------------------
+print("\n-- Coroutines --")
+local co = coroutine.create(function(a, b)
+    print("coroutine start", a, b)
+    local x = coroutine.yield(a + b)
+    print("resumed with x =", x)
+    local y = coroutine.yield(x * 2)
+    print("resumed with y =", y)
+    return "done"
+end)
+
+print(coroutine.resume(co, 1, 2))
+print(coroutine.resume(co, 10))
+print(coroutine.resume(co, 20))
+print("status:", coroutine.status(co))
+
+-- coroutine.wrap
+local gen = coroutine.wrap(function()
+    for i = 1, 3 do
+        coroutine.yield(i * i)
+    end
+end)
+for i = 1, 3 do
+    io.write(gen() .. " ")
+end
+print()
+
+--------------------------------------------------------------------
+-- 22. To-be-closed variables (Lua 5.4)
+--------------------------------------------------------------------
+print("\n-- To-be-closed variables (5.4) --")
+do
+    local function newResource(name)
+        return setmetatable({name = name}, {
+            __close = function(self) print("Closing resource:", self.name) end
+        })
+    end
+    local ok5 = pcall(function()
+        local res <close> = newResource("file_handle")
+        print("Using resource:", res.name)
+    end)
+    if not ok5 then
+        print("(<close> attribute not supported in this Lua version)")
+    end
+end
